@@ -6,13 +6,23 @@ import {
   Card,
   EmptyState,
   Group,
+  Menu,
   Stack,
   Table,
   Text,
   Tooltip,
   UnstyledButton,
 } from '@mantine/core';
-import { IconDownload, IconFiles, IconFileTypePdf, IconTable } from '@tabler/icons-react';
+import {
+  IconChevronDown,
+  IconClipboardList,
+  IconDownload,
+  IconFileAlert,
+  IconFiles,
+  IconFileTypePdf,
+  IconTable,
+  IconUser,
+} from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router';
 import type { AssignmentSummary, GradebookCell, GradebookResponse, StudentInfo } from '@shared/types';
@@ -290,7 +300,44 @@ function ExportButtons({ classId }: { classId: number }) {
           All student reports (PDF)
         </Button>
       </Tooltip>
+      <MissingWorkButton classId={classId} />
     </Group>
+  );
+}
+
+/** Missing work report (PDF): past-due assignments nobody has turned in, grouped by assignment or by student. */
+function MissingWorkButton({ classId }: { classId: number }) {
+  const error = 'Could not create the missing work report';
+  const byAssignment = useDownload(() => endpoints.downloadMissingWorkPdf(classId, 'assignment'), error);
+  const byStudent = useDownload(() => endpoints.downloadMissingWorkPdf(classId, 'student'), error);
+  return (
+    <Menu position="bottom-start" width={280}>
+      <Menu.Target>
+        <Button
+          variant="default"
+          leftSection={<IconFileAlert size={18} />}
+          rightSection={<IconChevronDown size={16} />}
+          loading={byAssignment.pending || byStudent.pending}
+        >
+          Missing work (PDF)
+        </Button>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Label>Past-due work not turned in</Menu.Label>
+        <Menu.Item leftSection={<IconClipboardList size={16} />} onClick={byAssignment.start}>
+          <Text size="sm">Grouped by assignment</Text>
+          <Text size="xs" c="dimmed">
+            Who still owes each assignment
+          </Text>
+        </Menu.Item>
+        <Menu.Item leftSection={<IconUser size={16} />} onClick={byStudent.start}>
+          <Text size="sm">Grouped by student</Text>
+          <Text size="xs" c="dimmed">
+            What each student still owes
+          </Text>
+        </Menu.Item>
+      </Menu.Dropdown>
+    </Menu>
   );
 }
 

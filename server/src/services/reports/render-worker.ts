@@ -6,8 +6,9 @@
 import { parentPort } from 'node:worker_threads';
 import type { TDocumentDefinitions } from 'pdfmake/interfaces.js';
 import { assignmentReportPdf } from './assignment-pdf.js';
-import type { AssignmentReport, GradebookReport, StudentReport } from './data.js';
+import type { AssignmentReport, GradebookReport, MissingReport, StudentReport } from './data.js';
 import { gradebookPdf } from './gradebook-pdf.js';
+import { missingWorkPdf } from './missing-pdf.js';
 import { renderPdf, type ReportContext } from './pdf.js';
 import { allStudentsPdf, studentReportPdf } from './student-pdf.js';
 
@@ -15,7 +16,8 @@ export type RenderJob =
   | { kind: 'assignment'; report: AssignmentReport; ctx: ReportContext }
   | { kind: 'student'; report: StudentReport; ctx: ReportContext }
   | { kind: 'students'; reports: StudentReport[]; ctx: ReportContext }
-  | { kind: 'gradebook'; report: GradebookReport; ctx: ReportContext };
+  | { kind: 'gradebook'; report: GradebookReport; ctx: ReportContext }
+  | { kind: 'missing'; report: MissingReport; ctx: ReportContext };
 
 export interface RenderRequest {
   id: number;
@@ -34,6 +36,8 @@ export function buildDocument(job: RenderJob): TDocumentDefinitions {
       return allStudentsPdf(job.reports, job.ctx);
     case 'gradebook':
       return gradebookPdf(job.report, job.ctx);
+    case 'missing':
+      return missingWorkPdf(job.report, job.ctx);
   }
 }
 

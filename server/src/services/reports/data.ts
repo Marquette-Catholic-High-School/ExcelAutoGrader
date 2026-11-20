@@ -3,6 +3,7 @@
  * services, so a report always agrees with what the app shows; this module only adds them up.
  */
 import type {
+  AssignmentSummary,
   GradebookResponse,
   StudentInfo,
   SubmissionDetail,
@@ -169,4 +170,78 @@ export function gradebookReport(classId: number, now = Date.now()): GradebookRep
   const scores = (id: number) => book.students.flatMap((s) => book.cells[s.id][id].finalScore ?? []);
   const assignmentStats = new Map(book.assignments.map((a) => [a.id, scoreStats(scores(a.id))]));
   return { book, pastDue, students, assignmentStats };
+}
+
+/* ------------------------------------------------------------------ */
+/* Missing work                                                       */
+/* ------------------------------------------------------------------ */
+
+export type MissingGroupBy = 'assignment' | 'student';
+export const MISSING_GROUP_BY: readonly MissingGroupBy[] = ['assignment', 'student'];
+
+/** One past-due assignment that one enrolled student hasn't turned in (late work that was turned in isn't one). */
+export interface MissingEntry {
+  student: StudentInfo;
+  assignment: AssignmentSummary;
+  /** Seconds since the due date. */
+  overdueSeconds: number;
+  /** Overdue reminder emails that went out to the student about this assignment. */
+  remindersSent: number;
+}
+
+export interface MissingReport {
+  groupBy: MissingGroupBy;
+  studentCount: number;
+  assignmentCount: number;
+  /** Assignments whose due date has passed. */
+  pastDueCount: number;
+  /**
+   * In the order the PDF lists them: by assignment (due-date order), then student (by name) for 'assignment';
+   * by student, then assignment for 'student'. Consecutive entries with the same assignment/student form a group.
+   */
+  entries: MissingEntry[];
+  /** True once any overdue reminder has gone out in this class (the PDF shows a reminders column only then). */
+  remindersUsed: boolean;
+}
+
+/** Sent overdue reminders in the class, by "assignmentId:studentId". */
+function sentReminders(classId: number): Map<string, number> {
+  const rows = all<{ assignment_id: number; user_id: number; sent: number }>(
+    `SELECT o.assignment_id, o.user_id, COUNT(*) AS sent
+       FROM email_outbox o JOIN assignments a ON a.id = o.assignment_id
+      WHERE a.class_id = ? AND o.kind = 'overdue' AND o.state = 'sent' AND o.user_id IS NOT NULL
+      GROUP BY o.assignment_id, o.user_id`,
+    classId,
+  );
+  return new Map(rows.map((r) => [`${r.assignment_id}:${r.user_id}`, r.sent]));
+}
+
+/** Every past-due assignment an enrolled student has nothing turned in for ("Missing" in the gradebook). */
+export function missingReport(classId: number, groupBy: MissingGroupBy, now = Date.now()): MissingReport {
+  const book = buildGradebook(classId);
+  const pastDue = book.assignments.filter((a) => isPastDue(a.dueAt, now));
+  const reminders = sentReminders(classId);
+  const entry = (student: StudentInfo, assignment: AssignmentSummary): MissingEntry[] => {
+    if (book.cells[student.id][assignment.id].status !== 'missing') return [];
+    return [
+      {
+        student,
+        assignment,
+        overdueSeconds: (now - Date.parse(assignment.dueAt)) / 1000,
+        remindersSent: reminders.get(`${assignment.id}:${student.id}`) ?? 0,
+      },
+    ];
+  };
+  const entries =
+    groupBy === 'assignment'
+      ? pastDue.flatMap((a) => book.students.flatMap((s) => entry(s, a)))
+      : book.students.flatMap((s) => pastDue.flatMap((a) => entry(s, a)));
+  return {
+    groupBy,
+    studentCount: book.students.length,
+    assignmentCount: book.assignments.length,
+    pastDueCount: pastDue.length,
+    entries,
+    remindersUsed: reminders.size > 0,
+  };
 }

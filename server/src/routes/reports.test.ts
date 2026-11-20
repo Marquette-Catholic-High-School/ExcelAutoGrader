@@ -112,6 +112,8 @@ const assignmentUrl = (id: number) => `/api/reports/assignments/${id}.pdf`;
 const studentUrl = (classId: number, studentId: number) => `/api/reports/classes/${classId}/students/${studentId}.pdf`;
 const allStudentsUrl = (classId: number) => `/api/reports/classes/${classId}/students.pdf`;
 const gradebookUrl = (classId: number) => `/api/reports/classes/${classId}/gradebook.pdf`;
+const missingUrl = (classId: number, groupBy?: string) =>
+  `/api/reports/classes/${classId}/missing.pdf${groupBy === undefined ? '' : `?groupBy=${groupBy}`}`;
 
 function includesAll(text: string, parts: readonly string[]): void {
   for (const part of parts) assert.ok(text.includes(part), `expected the PDF to contain "${part}"\n---\n${text}`);
@@ -132,6 +134,8 @@ describe('access', () => {
     studentUrl(fx.classId, jose().id),
     allStudentsUrl(fx.classId),
     gradebookUrl(fx.classId),
+    missingUrl(fx.classId),
+    missingUrl(fx.classId, 'student'),
   ];
 
   test('only the class teacher gets the reports', async () => {
@@ -151,6 +155,7 @@ describe('access', () => {
       studentUrl(999_999, jose().id),
       allStudentsUrl(999_999),
       gradebookUrl(999_999),
+      missingUrl(999_999),
       studentUrl(fx.classId, 999_999),
     ]) {
       const res = await fetchRaw(url, token);
@@ -370,6 +375,155 @@ describe('gradebook', () => {
       '1 late',
     ]);
     assert.ok(!text.includes('Points (graded work)'), 'a small class keeps the totals in the same table');
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Missing work                                                       */
+/* ------------------------------------------------------------------ */
+
+/** `parts` must all be in `text`, in this order (each one found after the one before it). */
+function assertOrder(text: string, parts: readonly string[]): void {
+  let from = 0;
+  for (const [i, part] of parts.entries()) {
+    const pos = text.indexOf(part, from);
+    const after = i === 0 ? '' : ` after "${parts[i - 1]}"`;
+    assert.ok(pos >= 0, `expected "${part}"${after} in the PDF\n---\n${text}`);
+    from = pos + part.length;
+  }
+}
+
+describe('missing work', () => {
+  /**
+   * Period 3: Loan Calculator (due 3 days ago, 10 points), Payroll (due yesterday, 15 points), Future Work (not due).
+   * Ana turned in both; Ben turned in Loan Calculator late (after the due date, so it isn't missing); Cy and the
+   * invited Dee turned in nothing. Cy got two reminders about Loan Calculator.
+   */
+  let p3: ClassFixture;
+  let dee: number;
+  before(async () => {
+    p3 = await setupClass(srv, ['Ana Ruiz', 'Ben Ode', 'Cy Park'], 'Period 3');
+    const invited = await srv.request<AddStudentsResponse>('POST', `/api/classes/${p3.classId}/students`, {
+      token: p3.teacher.token,
+      json: { students: [{ name: 'Dee Invited', email: 'dee.invited@example.test' }] },
+    });
+    dee = expectOk(invited, 'invite Dee').added[0].student.id;
+    const loan = await createAssignment(srv, p3, { title: 'Loan Calculator', dueAt: inDays(-3), points: 10 });
+    const payroll = await createAssignment(srv, p3, { title: 'Payroll', dueAt: inDays(-1), points: 15 });
+    await createAssignment(srv, p3, { title: 'Future Work', dueAt: inDays(4), points: 5 });
+    const [ana, ben, cy] = p3.students;
+    await submit(srv, ana.token, loan.id, PERFECT);
+    await submit(srv, ana.token, payroll.id, PERFECT);
+    await submit(srv, ben.token, loan.id, HALF);
+    for (let i = 0; i < 2; i++) {
+      db.run(
+        `INSERT INTO email_outbox (kind, to_address, to_name, subject, html, text, user_id, class_id, assignment_id,
+           state, attempts, next_attempt_at, created_at, sent_at)
+         VALUES ('overdue', 'cy@example.test', 'Cy Park', 'Reminder', '', '', ?, ?, ?, 'sent', 1, ?, ?, ?)`,
+        cy.id,
+        p3.classId,
+        loan.id,
+        inDays(-1),
+        inDays(-1),
+        inDays(-1),
+      );
+    }
+    // A reminder that failed doesn't count as sent.
+    db.run(
+      `INSERT INTO email_outbox (kind, to_address, to_name, subject, html, text, user_id, class_id, assignment_id,
+         state, attempts, next_attempt_at, created_at)
+       VALUES ('overdue', 'dee@example.test', 'Dee Invited', 'Reminder', '', '', ?, ?, ?, 'failed', 5, ?, ?)`,
+      dee,
+      p3.classId,
+      payroll.id,
+      inDays(-1),
+      inDays(-1),
+    );
+  });
+
+  test('grouped by assignment (the default): who still owes each past-due assignment', async () => {
+    const res = await getPdf(missingUrl(fx.classId));
+    assert.deepEqual(fileNames(res), {
+      utf8: `Missing work by assignment - ${CLASS}.pdf`,
+      ascii: `Missing work by assignment - ${CLASS}.pdf`,
+    });
+    const text = pdfText(res.body);
+    includesAll(text, [
+      `${CLASS} — Missing work`,
+      'Grouped by assignment',
+      'MISSING 1',
+      'STUDENTS 1 of 5',
+      'ASSIGNMENTS 1 of 1',
+      'Monthly Budget',
+      '20 points',
+      '1 of 5 students missing',
+      'Łukasz Kowalski',
+    ]);
+    // Zoë turned it in late, so it isn't missing; nothing else is past due; no reminders went out in this class.
+    for (const absent of ['Zoë Müller', 'José Álvarez', 'Reflection', 'Not Started Yet', 'Reminders sent']) {
+      assert.ok(!text.includes(absent), `"${absent}" should not be in the report`);
+    }
+    assert.equal(fileNames(await getPdf(missingUrl(fx.classId, 'assignment'))).utf8, fileNames(res).utf8);
+  });
+
+  test('grouped by assignment lists the students in each group with reminders sent', async () => {
+    const text = pdfText((await getPdf(missingUrl(p3.classId, 'assignment'), p3.teacher.token)).body);
+    includesAll(text, [
+      'Period 3 — Missing work',
+      'MISSING 5',
+      'STUDENTS 3 of 4',
+      'ASSIGNMENTS 2 of 2',
+      'REMINDERS SENT 2',
+      '2 of 4 students missing',
+      '3 of 4 students missing',
+      "Invited · hasn't signed up yet",
+      'dee.invited@example.test',
+    ]);
+    // Oldest due date first; students by name inside each group.
+    assertOrder(text, ['Loan Calculator', 'Cy Park', 'Dee Invited', 'Payroll', 'Ben Ode', 'Cy Park', 'Dee Invited']);
+    assert.ok(!text.includes('Ana Ruiz') && !text.includes('Future Work'));
+  });
+
+  test('grouped by student: what each student still owes', async () => {
+    const res = await getPdf(missingUrl(p3.classId, 'student'), p3.teacher.token);
+    assert.equal(fileNames(res).utf8, 'Missing work by student - Period 3.pdf');
+    const text = pdfText(res.body);
+    includesAll(text, [
+      'Grouped by student',
+      'Overdue by',
+      'Reminders sent',
+      '1 missing · 15 points',
+      '2 missing · 25 points',
+      "Invited · hasn't signed up yet · dee.invited@example.test",
+    ]);
+    assertOrder(text, ['Ben Ode', 'Payroll', 'Cy Park', 'Loan Calculator', 'Payroll', 'Dee Invited', 'Loan Calculator']);
+    assert.ok(!text.includes('Ana Ruiz') && !text.includes('Future Work'));
+  });
+
+  test('an unknown grouping is 400', async () => {
+    for (const groupBy of ['class', 'Student', 'assignment,student']) {
+      const res = await fetchRaw(missingUrl(fx.classId, groupBy), fx.teacher.token);
+      assert.equal(res.status, 400, groupBy);
+      assert.match(res.body.toString('utf8'), /groupBy/);
+    }
+  });
+
+  test('nothing past due, nothing missing, and empty classes', async () => {
+    const early = await setupClass(srv, ['Early Bird'], 'Early Class');
+    await createAssignment(srv, early, { title: 'Due Next Week', dueAt: inDays(7) });
+    const notDue = pdfText((await getPdf(missingUrl(early.classId), early.teacher.token)).body);
+    includesAll(notDue, ['No assignments are past due yet', 'MISSING 0', 'STUDENTS 0 of 1']);
+
+    const done = await createAssignment(srv, early, { title: 'Done Already', dueAt: inDays(-1) });
+    await submit(srv, early.students[0].token, done.id, PERFECT);
+    const nothing = pdfText((await getPdf(missingUrl(early.classId, 'student'), early.teacher.token)).body);
+    includesAll(nothing, ['Nothing is missing', 'ASSIGNMENTS 0 of 1']);
+
+    const empty = expectOk(
+      await srv.request<ClassSummary>('POST', '/api/classes', { token: fx.teacher.token, json: { name: 'Empty' } }),
+      'class',
+    );
+    includesAll(pdfText((await getPdf(missingUrl(empty.id))).body), ['No students are enrolled in this class yet.']);
   });
 });
 

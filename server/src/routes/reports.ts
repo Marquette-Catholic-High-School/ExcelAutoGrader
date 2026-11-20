@@ -3,9 +3,16 @@ import { Router, type Response } from 'express';
 import { isEnrolled, teacherAssignment, teacherClass } from '../access.js';
 import { currentUser, requireAuth, requireRole } from '../auth.js';
 import type { ClassRow, UserRow } from '../db.js';
-import { intParam, notFound } from '../http.js';
+import { badRequest, intParam, notFound } from '../http.js';
 import { safeFileName } from '../services/csv.js';
-import { assignmentReport, gradebookReport, studentReports } from '../services/reports/data.js';
+import {
+  assignmentReport,
+  gradebookReport,
+  MISSING_GROUP_BY,
+  missingReport,
+  studentReports,
+  type MissingGroupBy,
+} from '../services/reports/data.js';
 import type { ReportContext } from '../services/reports/pdf.js';
 import { renderReport } from '../services/reports/render.js';
 import type { RenderJob } from '../services/reports/render-worker.js';
@@ -85,6 +92,27 @@ router.get('/api/reports/classes/:classId/gradebook.pdf', ...teacherOnly, async 
   await sendPdf(res, user, pdfFileName('Gradebook', 'Gradebook', cls), () => ({
     kind: 'gradebook',
     report: gradebookReport(cls.id),
+    ctx: context(cls, user),
+  }));
+});
+
+/** ?groupBy=assignment (the default) or student. */
+function missingGroupBy(value: unknown): MissingGroupBy {
+  if (value === undefined || value === '') return 'assignment';
+  if (typeof value === 'string' && (MISSING_GROUP_BY as readonly string[]).includes(value)) {
+    return value as MissingGroupBy;
+  }
+  throw badRequest('groupBy must be "assignment" or "student".');
+}
+
+router.get('/api/reports/classes/:classId/missing.pdf', ...teacherOnly, async (req, res) => {
+  const user = currentUser(req);
+  const cls = teacherClass(intParam(req.params.classId, 'class id'), user);
+  const groupBy = missingGroupBy(req.query.groupBy);
+  const subject = `Missing work by ${groupBy}`;
+  await sendPdf(res, user, pdfFileName(subject, 'Missing work', cls), () => ({
+    kind: 'missing',
+    report: missingReport(cls.id, groupBy),
     ctx: context(cls, user),
   }));
 });

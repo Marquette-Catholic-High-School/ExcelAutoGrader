@@ -41,7 +41,8 @@ it on (it is sent through Cloudflare; see [Email notifications](#email-notificat
 - **Gradebook.** Every student and assignment in one table, with CSV export for your school's system.
 - **PDF reports.** Export a report for an assignment (summary, score distribution, every student's result,
   most-missed cells), for one student (every assignment with scores and your feedback), for every student
-  of a class at once, or the whole gradebook. See [Reports (PDF)](#reports-pdf).
+  of a class at once, the whole gradebook, or the missing work (grouped by assignment or by student). See
+  [Reports (PDF)](#reports-pdf).
 - **Email notifications.** Students get a receipt when work is submitted and reminders when an assignment
   is overdue; you choose per class whether, when and how often. You get a daily report about your
   classes. Sent through Cloudflare Email Service; see [Email notifications](#email-notifications).
@@ -397,6 +398,7 @@ print correctly):
 | **Student report** | A class's **Students** tab: the **⋯** menu next to a student > **Download report (PDF)**; or **Student report** on the grading page | The student's overall percentage on graded work, completed x of y, late and missing counts, the average on autograded work, then every assignment of the class in due-date order (due, submitted, status, LATE, score, %), followed by your feedback on each. |
 | **All student reports** | A class's **Gradebook** tab: **All student reports (PDF)** | The student report for every student of the class in one file, each starting on a new page. |
 | **Gradebook** | A class's **Gradebook** tab: **Export PDF** | Students × assignments on landscape pages (final score, LATE, missing), with totals and class averages. |
+| **Missing work** | A class's **Gradebook** tab: **Missing work (PDF)** > **Grouped by assignment** or **Grouped by student** | Every past-due assignment a student hasn't turned in (work turned in late isn't listed). By assignment: each past-due assignment with its due date, points, how overdue it is and the students who still owe it (with their email). By student: each student with missing work and the assignments they still owe (due, overdue by, points). Both show how many overdue reminder emails went out once reminders are in use, and mark invited students who haven't signed up. |
 
 Reports are made in the background (a big class's report never slows the app down for anyone else). A
 teacher can have two reports in progress at a time; when many are being made at once the app asks you to

@@ -184,6 +184,9 @@ export const endpoints = {
     api.download(`/api/reports/classes/${classId}/students.pdf`, 'Student reports.pdf'),
   downloadGradebookPdf: (classId: number) =>
     api.download(`/api/reports/classes/${classId}/gradebook.pdf`, 'Gradebook.pdf'),
+  /** Past-due work nobody has turned in, one table per assignment or per student. */
+  downloadMissingWorkPdf: (classId: number, groupBy: 'assignment' | 'student') =>
+    api.download(`/api/reports/classes/${classId}/missing.pdf?groupBy=${groupBy}`, 'Missing work.pdf'),
 
   // email
   getEmailStatus: () => api.get<EmailStatus>('/api/email/status'),

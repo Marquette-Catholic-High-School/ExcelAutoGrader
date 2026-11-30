@@ -216,11 +216,12 @@ function sentReminders(classId: number): Map<string, number> {
   return new Map(rows.map((r) => [`${r.assignment_id}:${r.user_id}`, r.sent]));
 }
 
-/** Every past-due assignment an enrolled student has nothing turned in for ("Missing" in the gradebook). */
-export function missingReport(classId: number, groupBy: MissingGroupBy, now = Date.now()): MissingReport {
+/** The class's gradebook with what the missing-work reports need from it. */
+function missingWork(classId: number, now: number) {
   const book = buildGradebook(classId);
   const pastDue = book.assignments.filter((a) => isPastDue(a.dueAt, now));
   const reminders = sentReminders(classId);
+  /** [the entry] when the student hasn't turned in the (past-due) assignment, else []. */
   const entry = (student: StudentInfo, assignment: AssignmentSummary): MissingEntry[] => {
     if (book.cells[student.id][assignment.id].status !== 'missing') return [];
     return [
@@ -232,6 +233,12 @@ export function missingReport(classId: number, groupBy: MissingGroupBy, now = Da
       },
     ];
   };
+  return { book, pastDue, remindersUsed: reminders.size > 0, entry };
+}
+
+/** Every past-due assignment an enrolled student has nothing turned in for ("Missing" in the gradebook). */
+export function missingReport(classId: number, groupBy: MissingGroupBy, now = Date.now()): MissingReport {
+  const { book, pastDue, remindersUsed, entry } = missingWork(classId, now);
   const entries =
     groupBy === 'assignment'
       ? pastDue.flatMap((a) => book.students.flatMap((s) => entry(s, a)))
@@ -242,6 +249,83 @@ export function missingReport(classId: number, groupBy: MissingGroupBy, now = Da
     assignmentCount: book.assignments.length,
     pastDueCount: pastDue.length,
     entries,
-    remindersUsed: reminders.size > 0,
+    remindersUsed,
   };
+}
+
+/** One student's missing work in a class (the single-student PDF and the page-per-student PDF). */
+export interface StudentMissingReport {
+  student: StudentInfo;
+  /** The student's missing assignments in due-date order. */
+  entries: MissingEntry[];
+  assignmentCount: number;
+  pastDueCount: number;
+  /** Points of all past-due assignments (what the student could have turned in so far). */
+  pastDuePoints: number;
+  remindersUsed: boolean;
+}
+
+/**
+ * Missing work of the given enrolled students (default: the whole roster, sorted by name), including students with
+ * nothing missing. Ids that aren't enrolled are skipped.
+ */
+export function studentMissingReports(
+  classId: number,
+  studentIds?: readonly number[],
+  now = Date.now(),
+): StudentMissingReport[] {
+  const { book, pastDue, remindersUsed, entry } = missingWork(classId, now);
+  const wanted = studentIds ? new Set(studentIds) : null;
+  const students = wanted ? book.students.filter((s) => wanted.has(s.id)) : book.students;
+  const pastDuePoints = pastDue.reduce((sum, a) => sum + a.points, 0);
+  return students.map((student) => ({
+    student,
+    entries: pastDue.flatMap((a) => entry(student, a)),
+    assignmentCount: book.assignments.length,
+    pastDueCount: pastDue.length,
+    pastDuePoints,
+    remindersUsed,
+  }));
+}
+
+/** One assignment's missing work (the single-assignment PDF and the page-per-assignment PDF). */
+export interface AssignmentMissingReport {
+  assignment: AssignmentSummary;
+  pastDue: boolean;
+  /** Seconds since the due date (negative while the assignment isn't due yet). */
+  overdueSeconds: number;
+  studentCount: number;
+  /** Enrolled students who turned something in, and how many of those turned it in late. */
+  submitted: number;
+  late: number;
+  /**
+   * Enrolled students with nothing turned in, by name: missing once the assignment is past due, "not turned in yet"
+   * before that.
+   */
+  entries: MissingEntry[];
+  remindersUsed: boolean;
+}
+
+/** The given assignments of the class (default: all of them, in due-date order). Other ids are skipped. */
+export function assignmentMissingReports(
+  classId: number,
+  assignmentIds?: readonly number[],
+  now = Date.now(),
+): AssignmentMissingReport[] {
+  const { book, remindersUsed, entry } = missingWork(classId, now);
+  const wanted = assignmentIds ? new Set(assignmentIds) : null;
+  const assignments = wanted ? book.assignments.filter((a) => wanted.has(a.id)) : book.assignments;
+  return assignments.map((assignment) => {
+    const cells = book.students.map((s) => book.cells[s.id][assignment.id]);
+    return {
+      assignment,
+      pastDue: isPastDue(assignment.dueAt, now),
+      overdueSeconds: (now - Date.parse(assignment.dueAt)) / 1000,
+      studentCount: book.students.length,
+      submitted: cells.filter((c) => c.status !== 'missing').length,
+      late: cells.filter((c) => c.late).length,
+      entries: book.students.flatMap((s) => entry(s, assignment)),
+      remindersUsed,
+    };
+  });
 }

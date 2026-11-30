@@ -118,21 +118,24 @@ export function bandHeader(title: string): DynamicContent {
   });
 }
 
-/** Thin rule, then `note` on the left and "Page X of Y" on the right. */
-export function pageFooter(note: string): DynamicContent {
-  return (page, pageCount, pageSize) => ({
-    margin: [MARGIN_X, 12, MARGIN_X, 0],
-    stack: [
-      { canvas: [{ type: 'line', x1: 0, y1: 0, x2: pageSize.width - 2 * MARGIN_X, y2: 0, ...HAIRLINE }] },
-      {
-        margin: [0, 5, 0, 0],
-        columns: [
-          { text: note, style: 'footer' },
-          { text: `Page ${page} of ${pageCount}`, style: 'footer', alignment: 'right', width: 'auto' },
-        ],
-      },
-    ],
-  });
+/**
+ * Thin rule, then `note` on the left and "Page X of Y" on the right. Pages meant to be handed out one by one leave
+ * the page numbers out (`pageNumbers: false`): they count the whole file, not one student's pages.
+ */
+export function pageFooter(note: string, pageNumbers = true): DynamicContent {
+  return (page, pageCount, pageSize) => {
+    const columns: Column[] = [{ text: note, style: 'footer' }];
+    if (pageNumbers) {
+      columns.push({ text: `Page ${page} of ${pageCount}`, style: 'footer', alignment: 'right', width: 'auto' });
+    }
+    return {
+      margin: [MARGIN_X, 12, MARGIN_X, 0],
+      stack: [
+        { canvas: [{ type: 'line', x1: 0, y1: 0, x2: pageSize.width - 2 * MARGIN_X, y2: 0, ...HAIRLINE }] },
+        { margin: [0, 5, 0, 0], columns },
+      ],
+    };
+  };
 }
 
 export interface DocumentOptions extends PageSetup {

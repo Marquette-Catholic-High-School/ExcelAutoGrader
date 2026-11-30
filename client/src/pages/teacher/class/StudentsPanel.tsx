@@ -19,6 +19,7 @@ import {
 } from '@mantine/core';
 import {
   IconDots,
+  IconFileAlert,
   IconFileTypePdf,
   IconKey,
   IconMailForward,
@@ -94,11 +95,13 @@ function StatusBadge({ student }: { student: StudentInfo }) {
 function StudentRow({
   student,
   onReport,
+  onMissingWork,
   onReset,
   onRemove,
 }: {
   student: StudentInfo;
   onReport: (s: StudentInfo) => void;
+  onMissingWork: (s: StudentInfo) => void;
   onReset: (s: StudentInfo) => void;
   onRemove: (s: StudentInfo) => void;
 }) {
@@ -143,6 +146,12 @@ function StudentRow({
           <Menu.Dropdown>
             <Menu.Item leftSection={<IconFileTypePdf size={16} />} onClick={() => onReport(student)}>
               Download report (PDF)
+            </Menu.Item>
+            <Menu.Item leftSection={<IconFileAlert size={16} />} onClick={() => onMissingWork(student)}>
+              <Text size="sm">Missing work (PDF)</Text>
+              <Text size="xs" c="dimmed">
+                Past-due work not turned in
+              </Text>
             </Menu.Item>
             <Menu.Divider />
             <Menu.Item
@@ -262,6 +271,14 @@ export function StudentsPanel({ cls }: { cls: ClassSummary }) {
     );
   }
 
+  function downloadMissingWork(student: StudentInfo) {
+    void downloadWithProgress(
+      `Missing work for ${student.name}`,
+      () => endpoints.downloadStudentMissingWork(cls.id, student.id),
+      'Could not create the missing work report',
+    );
+  }
+
   function confirmRemove(student: StudentInfo) {
     confirmAction({
       title: `Remove ${student.name} from ${cls.name}?`,
@@ -345,6 +362,7 @@ export function StudentsPanel({ cls }: { cls: ClassSummary }) {
                           key={s.id}
                           student={s}
                           onReport={downloadReport}
+                          onMissingWork={downloadMissingWork}
                           onReset={confirmReset}
                           onRemove={confirmRemove}
                         />

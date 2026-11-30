@@ -6,10 +6,12 @@ import type { ClassRow, UserRow } from '../db.js';
 import { badRequest, intParam, notFound } from '../http.js';
 import { safeFileName } from '../services/csv.js';
 import {
+  assignmentMissingReports,
   assignmentReport,
   gradebookReport,
   MISSING_GROUP_BY,
   missingReport,
+  studentMissingReports,
   studentReports,
   type MissingGroupBy,
 } from '../services/reports/data.js';
@@ -63,12 +65,57 @@ router.get('/api/reports/assignments/:assignmentId.pdf', ...teacherOnly, async (
   }));
 });
 
+router.get('/api/reports/assignments/:assignmentId/missing.pdf', ...teacherOnly, async (req, res) => {
+  const user = currentUser(req);
+  const { cls, assignment } = teacherAssignment(intParam(req.params.assignmentId, 'assignment id'), user);
+  const [report] = assignmentMissingReports(cls.id, [assignment.id]);
+  await sendPdf(res, user, pdfFileName(`Missing work - ${assignment.title}`, 'Missing work', cls), () => ({
+    kind: 'assignment-missing',
+    report,
+    ctx: context(cls, user),
+  }));
+});
+
+router.get('/api/reports/classes/:classId/assignments/missing.pdf', ...teacherOnly, async (req, res) => {
+  const user = currentUser(req);
+  const cls = teacherClass(intParam(req.params.classId, 'class id'), user);
+  await sendPdf(res, user, pdfFileName('Missing work - All assignments', 'Missing work', cls), () => ({
+    kind: 'assignment-missing-pages',
+    reports: assignmentMissingReports(cls.id),
+    ctx: context(cls, user),
+  }));
+});
+
 router.get('/api/reports/classes/:classId/students.pdf', ...teacherOnly, async (req, res) => {
   const user = currentUser(req);
   const cls = teacherClass(intParam(req.params.classId, 'class id'), user);
   await sendPdf(res, user, pdfFileName('All students', 'All students', cls), () => ({
     kind: 'students',
     reports: studentReports(cls.id),
+    ctx: context(cls, user),
+  }));
+});
+
+// Before students/:studentId.pdf, which would otherwise take "missing" for a student id.
+router.get('/api/reports/classes/:classId/students/missing.pdf', ...teacherOnly, async (req, res) => {
+  const user = currentUser(req);
+  const cls = teacherClass(intParam(req.params.classId, 'class id'), user);
+  await sendPdf(res, user, pdfFileName('Missing work - All students', 'Missing work', cls), () => ({
+    kind: 'student-missing-pages',
+    reports: studentMissingReports(cls.id),
+    ctx: context(cls, user),
+  }));
+});
+
+router.get('/api/reports/classes/:classId/students/:studentId/missing.pdf', ...teacherOnly, async (req, res) => {
+  const user = currentUser(req);
+  const cls = teacherClass(intParam(req.params.classId, 'class id'), user);
+  const studentId = intParam(req.params.studentId, 'student id');
+  if (!isEnrolled(cls.id, studentId)) throw notFound('That student is not in this class.');
+  const [report] = studentMissingReports(cls.id, [studentId]);
+  await sendPdf(res, user, pdfFileName(`Missing work - ${report.student.name}`, 'Missing work', cls), () => ({
+    kind: 'student-missing',
+    report,
     ctx: context(cls, user),
   }));
 });

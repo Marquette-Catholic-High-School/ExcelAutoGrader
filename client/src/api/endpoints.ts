@@ -187,6 +187,18 @@ export const endpoints = {
   /** Past-due work nobody has turned in, one table per assignment or per student. */
   downloadMissingWorkPdf: (classId: number, groupBy: 'assignment' | 'student') =>
     api.download(`/api/reports/classes/${classId}/missing.pdf?groupBy=${groupBy}`, 'Missing work.pdf'),
+  /** One student's past-due work not turned in. */
+  downloadStudentMissingWork: (classId: number, studentId: number) =>
+    api.download(`/api/reports/classes/${classId}/students/${studentId}/missing.pdf`, 'Missing work.pdf'),
+  /** A missing-work page for every student who has missing work, each starting on a new page. */
+  downloadMissingWorkPages: (classId: number) =>
+    api.download(`/api/reports/classes/${classId}/students/missing.pdf`, 'Missing work.pdf'),
+  /** The students who haven't turned in one assignment. */
+  downloadAssignmentMissingWork: (assignmentId: number) =>
+    api.download(`/api/reports/assignments/${assignmentId}/missing.pdf`, 'Missing work.pdf'),
+  /** A missing-work page for every past-due assignment someone still owes, each starting on a new page. */
+  downloadMissingWorkAssignmentPages: (classId: number) =>
+    api.download(`/api/reports/classes/${classId}/assignments/missing.pdf`, 'Missing work.pdf'),
 
   // email
   getEmailStatus: () => api.get<EmailStatus>('/api/email/status'),

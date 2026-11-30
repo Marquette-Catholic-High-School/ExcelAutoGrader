@@ -114,6 +114,11 @@ const allStudentsUrl = (classId: number) => `/api/reports/classes/${classId}/stu
 const gradebookUrl = (classId: number) => `/api/reports/classes/${classId}/gradebook.pdf`;
 const missingUrl = (classId: number, groupBy?: string) =>
   `/api/reports/classes/${classId}/missing.pdf${groupBy === undefined ? '' : `?groupBy=${groupBy}`}`;
+const studentMissingUrl = (classId: number, studentId: number) =>
+  `/api/reports/classes/${classId}/students/${studentId}/missing.pdf`;
+const missingPagesUrl = (classId: number) => `/api/reports/classes/${classId}/students/missing.pdf`;
+const assignmentMissingUrl = (assignmentId: number) => `/api/reports/assignments/${assignmentId}/missing.pdf`;
+const assignmentPagesUrl = (classId: number) => `/api/reports/classes/${classId}/assignments/missing.pdf`;
 
 function includesAll(text: string, parts: readonly string[]): void {
   for (const part of parts) assert.ok(text.includes(part), `expected the PDF to contain "${part}"\n---\n${text}`);
@@ -136,6 +141,10 @@ describe('access', () => {
     gradebookUrl(fx.classId),
     missingUrl(fx.classId),
     missingUrl(fx.classId, 'student'),
+    studentMissingUrl(fx.classId, jose().id),
+    missingPagesUrl(fx.classId),
+    assignmentMissingUrl(budget.id),
+    assignmentPagesUrl(fx.classId),
   ];
 
   test('only the class teacher gets the reports', async () => {
@@ -156,13 +165,19 @@ describe('access', () => {
       allStudentsUrl(999_999),
       gradebookUrl(999_999),
       missingUrl(999_999),
+      missingPagesUrl(999_999),
+      assignmentMissingUrl(999_999),
+      assignmentPagesUrl(999_999),
+      studentMissingUrl(999_999, jose().id),
       studentUrl(fx.classId, 999_999),
+      studentMissingUrl(fx.classId, 999_999),
     ]) {
       const res = await fetchRaw(url, token);
       assert.equal(res.status, 404, url);
       assert.match(res.headers.get('content-type') ?? '', /json/);
     }
     assert.equal((await fetchRaw('/api/reports/assignments/abc.pdf', token)).status, 400);
+    assert.equal((await fetchRaw('/api/reports/assignments/abc/missing.pdf', token)).status, 400);
     assert.equal((await fetchRaw('/api/reports/classes/1/students/0.pdf', token)).status, 400);
   });
 
@@ -172,6 +187,8 @@ describe('access', () => {
     assert.equal(res.status, 404);
     // The other teacher asks about one of this class's students through their own class.
     assert.equal((await fetchRaw(studentUrl(other.classId, jose().id), other.teacher.token)).status, 404);
+    assert.equal((await fetchRaw(studentMissingUrl(fx.classId, other.students[0].id), fx.teacher.token)).status, 404);
+    assert.equal((await fetchRaw(studentMissingUrl(other.classId, jose().id), other.teacher.token)).status, 404);
   });
 });
 
@@ -401,6 +418,8 @@ describe('missing work', () => {
    */
   let p3: ClassFixture;
   let dee: number;
+  let loan: AssignmentDetail;
+  let future: AssignmentDetail;
   before(async () => {
     p3 = await setupClass(srv, ['Ana Ruiz', 'Ben Ode', 'Cy Park'], 'Period 3');
     const invited = await srv.request<AddStudentsResponse>('POST', `/api/classes/${p3.classId}/students`, {
@@ -408,9 +427,9 @@ describe('missing work', () => {
       json: { students: [{ name: 'Dee Invited', email: 'dee.invited@example.test' }] },
     });
     dee = expectOk(invited, 'invite Dee').added[0].student.id;
-    const loan = await createAssignment(srv, p3, { title: 'Loan Calculator', dueAt: inDays(-3), points: 10 });
+    loan = await createAssignment(srv, p3, { title: 'Loan Calculator', dueAt: inDays(-3), points: 10 });
     const payroll = await createAssignment(srv, p3, { title: 'Payroll', dueAt: inDays(-1), points: 15 });
-    await createAssignment(srv, p3, { title: 'Future Work', dueAt: inDays(4), points: 5 });
+    future = await createAssignment(srv, p3, { title: 'Future Work', dueAt: inDays(4), points: 5 });
     const [ana, ben, cy] = p3.students;
     await submit(srv, ana.token, loan.id, PERFECT);
     await submit(srv, ana.token, payroll.id, PERFECT);
@@ -496,8 +515,104 @@ describe('missing work', () => {
       '2 missing · 25 points',
       "Invited · hasn't signed up yet · dee.invited@example.test",
     ]);
-    assertOrder(text, ['Ben Ode', 'Payroll', 'Cy Park', 'Loan Calculator', 'Payroll', 'Dee Invited', 'Loan Calculator']);
+    const order = ['Ben Ode', 'Payroll', 'Cy Park', 'Loan Calculator', 'Payroll', 'Dee Invited', 'Loan Calculator'];
+    assertOrder(text, order);
     assert.ok(!text.includes('Ana Ruiz') && !text.includes('Future Work'));
+  });
+
+  test("one student's missing work, with the reminders sent", async () => {
+    const cy = p3.students[2];
+    const res = await getPdf(studentMissingUrl(p3.classId, cy.id), p3.teacher.token);
+    assert.equal(fileNames(res).utf8, 'Missing work - Cy Park - Period 3.pdf');
+    const text = pdfText(res.body);
+    includesAll(text, [
+      'Cy Park',
+      'Period 3 · Teacher: Ms. Rivera',
+      'MISSING 2',
+      'of 2 past-due assignments',
+      'POINTS MISSING 25',
+      'of 25 points due so far',
+      'MOST OVERDUE 3 d',
+      'REMINDERS SENT 2',
+      'Missing assignments',
+      'Late work can still be turned in',
+      'Overdue by',
+    ]);
+    assertOrder(text, ['Loan Calculator', 'Payroll']);
+    assert.ok(!text.includes('Future Work'));
+    assert.equal(pdfPages(res.body).length, 1);
+  });
+
+  test('a student with nothing missing, and an invited student', async () => {
+    const ana = pdfText((await getPdf(studentMissingUrl(p3.classId, p3.students[0].id), p3.teacher.token)).body);
+    includesAll(ana, ['Ana Ruiz', 'MISSING 0', 'Nothing is missing: Ana Ruiz has turned in every past-due']);
+    assert.ok(!ana.includes('Missing assignments'));
+    const invited = pdfText((await getPdf(studentMissingUrl(p3.classId, dee), p3.teacher.token)).body);
+    includesAll(invited, ["INVITED · HASN'T SIGNED UP YET", 'dee.invited@example.test', 'MISSING 2']);
+  });
+
+  test('one page per student with missing work, in name order', async () => {
+    const res = await getPdf(missingPagesUrl(p3.classId), p3.teacher.token);
+    assert.equal(fileNames(res).utf8, 'Missing work - All students - Period 3.pdf');
+    const pages = pdfPages(res.body);
+    // Each page starts with the student's name (Dee's is followed by the invited badge).
+    const firstLines = pages.map((page) => page.split('\n')[0]);
+    assert.equal(pages.length, 3, `Ana has nothing missing, so she gets no page: ${firstLines.join(' | ')}`);
+    for (const [i, name] of ['Ben Ode', 'Cy Park', 'Dee Invited'].entries()) {
+      assert.ok(firstLines[i].startsWith(name), firstLines[i]);
+    }
+    includesAll(pages[0].replace(/\s+/g, ' '), ['MISSING 1', 'Payroll', 'Ben Ode · Period 3 · Missing work']);
+    assert.ok(!pages[0].includes('Loan Calculator'), 'Ben turned in Loan Calculator (late)');
+    includesAll(pages[2].replace(/\s+/g, ' '), ['Dee Invited · Period 3 · Missing work']);
+    assert.ok(!pages.some((page) => /Page \d+ of \d+/.test(page)), 'hand-out pages have no file-wide page numbers');
+  });
+
+  test('one past-due assignment: the students who still owe it', async () => {
+    const res = await getPdf(assignmentMissingUrl(loan.id), p3.teacher.token);
+    assert.equal(fileNames(res).utf8, 'Missing work - Loan Calculator - Period 3.pdf');
+    const text = pdfText(res.body);
+    includesAll(text, [
+      'Loan Calculator',
+      'Period 3 · Teacher: Ms. Rivera',
+      '10 points · Autograded',
+      'MISSING 2 of 4 students',
+      'TURNED IN 2 of 4 2 late',
+      'OVERDUE 3 d',
+      'REMINDERS SENT 2',
+      "These students haven't turned this assignment in",
+      "Invited · hasn't signed up yet",
+      'dee.invited@example.test',
+    ]);
+    assertOrder(text, ['Cy Park', 'Dee Invited']);
+    assert.ok(!text.includes('Ana Ruiz') && !text.includes('Ben Ode'), 'Ana and Ben turned it in (both late)');
+    assert.equal(pdfPages(res.body).length, 1);
+  });
+
+  test('an assignment that is not due yet lists who has not turned it in so far', async () => {
+    const text = pdfText((await getPdf(assignmentMissingUrl(future.id), p3.teacher.token)).body);
+    includesAll(text, [
+      'Future Work',
+      'NOT TURNED IN 4 of 4 students',
+      'TURNED IN 0 of 4 nothing yet',
+      'Not turned in yet',
+      'Not due yet, so nothing is missing',
+      'Ana Ruiz',
+      'Ben Ode',
+      'Cy Park',
+      'Dee Invited',
+    ]);
+    assert.match(text, /DUE IN (3 d 23 h|4 d) /);
+    assert.ok(!text.includes('MISSING') && !text.includes('Reminders sent'));
+  });
+
+  test('one page per past-due assignment that someone still owes, in due-date order', async () => {
+    const res = await getPdf(assignmentPagesUrl(p3.classId), p3.teacher.token);
+    assert.equal(fileNames(res).utf8, 'Missing work - All assignments - Period 3.pdf');
+    const pages = pdfPages(res.body);
+    const firstLines = pages.map((page) => page.split('\n')[0]);
+    assert.deepEqual(firstLines, ['Loan Calculator', 'Payroll'], 'Future Work is not due yet, so it gets no page');
+    includesAll(pages[1].replace(/\s+/g, ' '), ['MISSING 3 of 4 students', 'Payroll · Period 3 · Missing work']);
+    assert.ok(!pages.some((page) => /Page \d+ of \d+/.test(page)), 'no file-wide page numbers');
   });
 
   test('an unknown grouping is 400', async () => {
@@ -513,17 +628,29 @@ describe('missing work', () => {
     await createAssignment(srv, early, { title: 'Due Next Week', dueAt: inDays(7) });
     const notDue = pdfText((await getPdf(missingUrl(early.classId), early.teacher.token)).body);
     includesAll(notDue, ['No assignments are past due yet', 'MISSING 0', 'STUDENTS 0 of 1']);
+    const notDuePages = pdfText((await getPdf(assignmentPagesUrl(early.classId), early.teacher.token)).body);
+    includesAll(notDuePages, ['One page per assignment', 'No assignments are past due yet']);
 
     const done = await createAssignment(srv, early, { title: 'Done Already', dueAt: inDays(-1) });
     await submit(srv, early.students[0].token, done.id, PERFECT);
     const nothing = pdfText((await getPdf(missingUrl(early.classId, 'student'), early.teacher.token)).body);
     includesAll(nothing, ['Nothing is missing', 'ASSIGNMENTS 0 of 1']);
+    const noPages = pdfPages((await getPdf(missingPagesUrl(early.classId), early.teacher.token)).body);
+    assert.equal(noPages.length, 1);
+    includesAll(noPages[0].replace(/\s+/g, ' '), ['Early Class — Missing work', 'every student has turned in']);
+    const allIn = pdfText((await getPdf(assignmentMissingUrl(done.id), early.teacher.token)).body);
+    includesAll(allIn, ['Done Already', 'MISSING 0', 'Nothing is missing: every student has turned this assignment']);
+    const noAssignmentPages = pdfPages((await getPdf(assignmentPagesUrl(early.classId), early.teacher.token)).body);
+    assert.equal(noAssignmentPages.length, 1);
+    includesAll(noAssignmentPages[0].replace(/\s+/g, ' '), ['every student has turned in every past-due assignment']);
 
     const empty = expectOk(
       await srv.request<ClassSummary>('POST', '/api/classes', { token: fx.teacher.token, json: { name: 'Empty' } }),
       'class',
     );
     includesAll(pdfText((await getPdf(missingUrl(empty.id))).body), ['No students are enrolled in this class yet.']);
+    includesAll(pdfText((await getPdf(missingPagesUrl(empty.id))).body), ['No students are enrolled']);
+    includesAll(pdfText((await getPdf(assignmentPagesUrl(empty.id))).body), ['This class has no assignments yet.']);
   });
 });
 

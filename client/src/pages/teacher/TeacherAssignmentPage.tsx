@@ -8,6 +8,7 @@ import {
   IconDots,
   IconDownload,
   IconEye,
+  IconFileAlert,
   IconFileSpreadsheet,
   IconFileTypePdf,
   IconKey,
@@ -84,6 +85,10 @@ function HeaderActions({
   const regrade = useRegrade(assignment);
   const download = (fn: (id: number) => Promise<void>) => fn(assignment.id).catch((e) => notifyError(e));
   const report = useDownload(() => endpoints.downloadAssignmentReport(assignment.id), 'Could not export the report');
+  const missing = useDownload(
+    () => endpoints.downloadAssignmentMissingWork(assignment.id),
+    'Could not create the missing work report',
+  );
   return (
     <>
       <Button
@@ -102,6 +107,16 @@ function HeaderActions({
           onClick={report.start}
         >
           Export PDF
+        </Button>
+      </Tooltip>
+      <Tooltip label="The students who haven't turned this assignment in, ready to print">
+        <Button
+          variant="default"
+          leftSection={<IconFileAlert size={16} />}
+          loading={missing.pending}
+          onClick={missing.start}
+        >
+          Missing work
         </Button>
       </Tooltip>
       {assignment.gradingMode === 'auto' && (

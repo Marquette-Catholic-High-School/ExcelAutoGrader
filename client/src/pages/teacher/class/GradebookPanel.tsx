@@ -310,6 +310,8 @@ function MissingWorkButton({ classId }: { classId: number }) {
   const error = 'Could not create the missing work report';
   const byAssignment = useDownload(() => endpoints.downloadMissingWorkPdf(classId, 'assignment'), error);
   const byStudent = useDownload(() => endpoints.downloadMissingWorkPdf(classId, 'student'), error);
+  const pages = useDownload(() => endpoints.downloadMissingWorkPages(classId), error);
+  const assignmentPages = useDownload(() => endpoints.downloadMissingWorkAssignmentPages(classId), error);
   return (
     <Menu position="bottom-start" width={280}>
       <Menu.Target>
@@ -317,7 +319,7 @@ function MissingWorkButton({ classId }: { classId: number }) {
           variant="default"
           leftSection={<IconFileAlert size={18} />}
           rightSection={<IconChevronDown size={16} />}
-          loading={byAssignment.pending || byStudent.pending}
+          loading={byAssignment.pending || byStudent.pending || pages.pending || assignmentPages.pending}
         >
           Missing work (PDF)
         </Button>
@@ -334,6 +336,19 @@ function MissingWorkButton({ classId }: { classId: number }) {
           <Text size="sm">Grouped by student</Text>
           <Text size="xs" c="dimmed">
             What each student still owes
+          </Text>
+        </Menu.Item>
+        <Menu.Divider />
+        <Menu.Item leftSection={<IconFiles size={16} />} onClick={pages.start}>
+          <Text size="sm">One page per student</Text>
+          <Text size="xs" c="dimmed">
+            A page for each student with missing work, to print and hand out
+          </Text>
+        </Menu.Item>
+        <Menu.Item leftSection={<IconFiles size={16} />} onClick={assignmentPages.start}>
+          <Text size="sm">One page per assignment</Text>
+          <Text size="xs" c="dimmed">
+            A page for each past-due assignment someone still owes
           </Text>
         </Menu.Item>
       </Menu.Dropdown>
